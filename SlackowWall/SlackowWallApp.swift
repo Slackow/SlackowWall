@@ -212,6 +212,8 @@ class AppDelegate: NSObject, NSApplicationDelegate {
         WindowController.startup()
         // Start the instance check timer
         TrackingManager.shared.startInstanceChecking()
+        MinecraftMouseFixes.shared.start()
+        FunctionKeyMode.shared.start()
         NotificationCenter.default.addObserver(
             self, selector: #selector(windowDidBecomeKey(_:)), name: NSWindow.didBecomeKeyNotification, object: nil)
         NotificationCenter.default.addObserver(
@@ -225,6 +227,8 @@ class AppDelegate: NSObject, NSApplicationDelegate {
     func applicationWillTerminate(_ notification: Notification) {
         // Clean up the timer when the app is about to terminate
         TrackingManager.shared.stopInstanceChecking()
+        MinecraftMouseFixes.shared.stop()
+        FunctionKeyMode.shared.stop()
     }
 
     @objc private func windowDidBecomeKey(_ notification: Notification) {
