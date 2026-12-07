@@ -16,6 +16,9 @@ final class FunctionKeyMode {
     private var settingsObserver: AnyCancellable?
     private var instancesObserver: AnyCancellable?
     private lazy var modeSession = FunctionKeyModeSession(read: readMode, write: writeMode)
+    private var isAwake = true
+    private var isSessionActive = true
+    private var restoreRetry: DispatchWorkItem?
 
     private init() {}
 
@@ -30,16 +33,24 @@ final class FunctionKeyMode {
                 [weak self] _ in self?.update()
             },
             center.addObserver(forName: NSWorkspace.willSleepNotification, object: nil, queue: .main) {
-                [weak self] _ in self?.modeSession.restore()
+                [weak self] _ in
+                self?.isAwake = false
+                self?.update()
             },
             center.addObserver(forName: NSWorkspace.didWakeNotification, object: nil, queue: .main) {
-                [weak self] _ in self?.update()
+                [weak self] _ in
+                self?.isAwake = true
+                self?.update()
             },
             center.addObserver(forName: NSWorkspace.sessionDidResignActiveNotification, object: nil, queue: .main) {
-                [weak self] _ in self?.modeSession.restore()
+                [weak self] _ in
+                self?.isSessionActive = false
+                self?.update()
             },
             center.addObserver(forName: NSWorkspace.sessionDidBecomeActiveNotification, object: nil, queue: .main) {
-                [weak self] _ in self?.update()
+                [weak self] _ in
+                self?.isSessionActive = true
+                self?.update()
             },
         ]
         settingsObserver = Settings.shared.$preferences.map { $0.behavior.standardFunctionKeys }
@@ -52,11 +63,15 @@ final class FunctionKeyMode {
     }
 
     func stop() {
+        restoreRetry?.cancel()
+        restoreRetry = nil
         settingsObserver = nil
         instancesObserver = nil
         observers.forEach(NSWorkspace.shared.notificationCenter.removeObserver)
         observers.removeAll()
-        modeSession.restore()
+        if !modeSession.restore() {
+            LogManager.shared.appendLog("Could not restore the previous function key mode")
+        }
     }
 
     private func update() {
@@ -66,11 +81,24 @@ final class FunctionKeyMode {
             pid.map { pid in
                 TrackingManager.shared.trackedInstances.contains { $0.pid == pid }
             } ?? false
-        guard Settings[\.behavior].standardFunctionKeys && focused else {
-            modeSession.restore()
+        guard isAwake && isSessionActive && Settings[\.behavior].standardFunctionKeys && focused else {
+            if !modeSession.restore() { scheduleRestoreRetry() }
             return
         }
+        restoreRetry?.cancel()
+        restoreRetry = nil
         modeSession.enable()
+    }
+
+    private func scheduleRestoreRetry() {
+        guard restoreRetry == nil else { return }
+        let retry = DispatchWorkItem { [weak self] in
+            guard let self else { return }
+            self.restoreRetry = nil
+            self.update()
+        }
+        restoreRetry = retry
+        DispatchQueue.main.asyncAfter(deadline: .now() + 1, execute: retry)
     }
 
     private func withHIDSystem<T>(_ body: (io_connect_t) -> T?) -> T? {
@@ -86,19 +114,17 @@ final class FunctionKeyMode {
 
     private func readMode() -> Int32? {
         withHIDSystem { connection in
-            var value: Int32 = 0
-            var size: IOByteCount = 0
-            let result = IOHIDGetParameter(
-                connection, "HIDFKeyMode" as CFString, IOByteCount(MemoryLayout<Int32>.size), &value, &size)
-            return result == KERN_SUCCESS && size == MemoryLayout<Int32>.size ? value : nil
+            var value: Unmanaged<CFTypeRef>?
+            guard IOHIDCopyCFTypeParameter(connection, "HIDFKeyMode" as CFString, &value) == KERN_SUCCESS,
+                let number = value?.takeRetainedValue() as? NSNumber
+            else { return nil }
+            return number.int32Value
         }
     }
 
     private func writeMode(_ mode: Int32) -> Bool {
         withHIDSystem { connection in
-            var value = mode
-            return IOHIDSetParameter(
-                connection, "HIDFKeyMode" as CFString, &value, IOByteCount(MemoryLayout<Int32>.size)) == KERN_SUCCESS
+            IOHIDSetCFTypeParameter(connection, "HIDFKeyMode" as CFString, NSNumber(value: mode)) == KERN_SUCCESS
         } ?? false
     }
 }
@@ -119,9 +145,11 @@ final class FunctionKeyModeSession {
         if write(1) { previousMode = mode }
     }
 
-    func restore() {
-        guard let previousMode, let current = read() else { return }
-        if current == 1 && !write(previousMode) { return }
+    @discardableResult func restore() -> Bool {
+        guard let previousMode else { return true }
+        guard let current = read() else { return false }
+        if current == 1 && !write(previousMode) { return false }
         self.previousMode = nil
+        return true
     }
 }

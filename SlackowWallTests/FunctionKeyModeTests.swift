@@ -49,4 +49,22 @@ struct FunctionKeyModeTests {
         session.restore()
         #expect(mode == 0)
     }
+
+    @Test func retriesWhenReadingTheCurrentModeFails() {
+        var mode: Int32 = 0
+        var readAvailable = true
+        let session = FunctionKeyModeSession(
+            read: { readAvailable ? mode : nil },
+            write: {
+                mode = $0
+                return true
+            })
+        session.enable()
+        readAvailable = false
+        #expect(!session.restore())
+        #expect(mode == 1)
+        readAvailable = true
+        #expect(session.restore())
+        #expect(mode == 0)
+    }
 }
