@@ -15,6 +15,9 @@ extension Preferences {
         var f1OnJoin: Bool = false
         var shouldHideWindows: Bool = true
         var onlyOnFocus: Bool = true
+        var fixControlClick: Bool = false
+        var fixShiftScroll: Bool = false
+        var standardFunctionKeys: Bool = false
 
         var resetMode: ResetMode = .wall
 

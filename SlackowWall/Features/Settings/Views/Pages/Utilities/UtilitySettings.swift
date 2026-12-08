@@ -560,6 +560,10 @@ struct UtilitySettings: View {
             SettingsCardView {
                 SettingsLinkView(title: "Startup Applications", destination: StartupAppSettings.init)
             }
+
+            SettingsCardView {
+                SettingsLinkView(title: "Input Fixes", destination: MinecraftInputSettings.init)
+            }
         }
         .onAppear {
             NSApp.keyWindow?.makeFirstResponder(nil)
